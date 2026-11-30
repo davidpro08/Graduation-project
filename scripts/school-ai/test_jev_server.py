@@ -79,5 +79,40 @@ class SemifMetadataTests(unittest.TestCase):
         self.assertTrue(result["model"].startswith("TheoLeeCJ/SemIf@"))
 
 
+class ClaimBatchTests(unittest.TestCase):
+    def engine(self):
+        import threading
+        from jev_server import JevEngine
+        engine = JevEngine.__new__(JevEngine)
+        engine.manifest = {"device": "cpu", "engine_revision": "a" * 40, "brain_revision": "b" * 40}
+        engine.model, engine.tokenizer, engine.metadata, engine.max_tokens = None, None, {}, 4096
+        engine.lock, engine.pending = threading.Lock(), threading.BoundedSemaphore(8)
+        engine.scorer = lambda *_args, **_kwargs: {"option_ids": ["contradiction", "compatible", "unknown"], "probabilities": [0.1, 0.8, 0.1]}
+        return engine
+
+    def payload(self, size):
+        ref = {"message": {"id": "a", "text": "yes"}, "claim": {"evidence": "yes", "subject": None, "predicate": "exist", "object": None, "polarity": "positive", "qualifiers": []}}
+        return {"version": "claim-pairs-v1", "pairs": [{"left": ref, "right": ref} for _ in range(size)]}
+
+    def test_cpu_batch_contract_and_size_validation(self):
+        engine = self.engine()
+        for size in (1, 2, 4):
+            result = engine.decide_batch(self.payload(size))
+            self.assertEqual(len(result["results"]), size)
+            self.assertTrue(all(r["verdict"] == "compatible" for r in result["results"]))
+        for size in (0, 5):
+            with self.assertRaises(ValueError):
+                engine.decide_batch(self.payload(size))
+        self.assertFalse(engine.lock.locked())
+
+    def test_failed_batch_releases_lock_and_queue(self):
+        engine = self.engine()
+        engine.scorer = lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("bad"))
+        with self.assertRaises(ValueError):
+            engine.decide_batch(self.payload(2))
+        self.assertFalse(engine.lock.locked())
+        self.assertTrue(all(engine.pending.acquire(blocking=False) for _ in range(8)))
+
+
 if __name__ == "__main__":
     unittest.main()

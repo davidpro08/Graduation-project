@@ -1,5 +1,17 @@
 # 서비스 API 설계 초안
 
+## 일반 대화 제외·직접 분석 응답 · 2026-11-30
+
+요청 형식은 그대로다. 기본 모순 분석은 일반 대화를 제외한 원문을 Qwen으로 분석하고 metadata에 `pipeline=direct-qwen-v1`, `filteredMessages`, `analyzedMessages`를 기록한다. 원래 최근 한 달 텍스트 수는 inputRange.messageCount로 보존한다. 라이브 progress는 `stage='analyzing'`을 추가하며 completed/total은 원래 입력 구간 수다. 완료/실패 후 라이브 진행 정보는 제거한다. 인사만 있으면 AI 호출 없이 빈 결과와 제외 수를 저장한다. 일정 API는 필터 대상이 아니다. 명제 검증 모드의 제외 수는 filteredMessages/filteredClaims다.
+
+## 관련 후보 비교 결과 · 2026-11-30
+
+claims-v2는기본관련표현검색후상위후보만비교한다. metadata에possiblePairs/comparedPairs/skippedPairs/candidateMode/topK/batchSize/contradictionPairs/truncatedItems를추가한다. coverage='filtered'는일부쌍을검색에서제외했다는뜻이며모든쌍검사성공이아니다. 동일메시지쌍의여러모순을카드하나로합치고최대1000카드를저장한다. 초과모순판정은decisions와생략수/경고로보존하며전체작업실패로처리하지않는다. 일정API/DB제약은유지한다. 설정과검증은AI/claims-plan.md를따른다.
+
+## 모순 처리 진행 정보 · 2026-11-30
+
+실행 worktree `.tmp/main-latest`에서 기존 분석 GET 응답의 metadata에 선택적 progress={stage:'extracting'|'comparing',completed:number,total:number}을 제공한다. 추출은 메시지 수, 비교는 명제 쌍 수이며 현재 단계 비율이다. 실행 프로세스 메모리에서 소유자에게만 제공하고 DB에는 쓰지 않는다. 완료/실패/재시작 후 progress는 사라질 수 있으며 기존 결과/일정 API는 유지한다. ClaimPipeline 내부 작업 확인은5초 간격과 시작/완료 전에 수행한다. 백엔드152개 테스트·빌드/lint 통과.
+
 ## 명제 기반 모순 분석 · 2026-11-07
 
 공개 분석 API/작업 상태/items 형식은 유지한다. contradiction은 명제 저장 후 JEV로 분류하고 schedule은 기존 구현이다. metadata.pipeline=claims-v1, extractedMessages/cachedMessages/claimCount/comparedPairs/unknownPairs/decisions/scoreKind를 추가한다. 새 실패 코드는 AI_INVALID_CLAIMS, CLAIM_STORAGE_ERROR, CLAIM_PAIR_LIMIT, CLAIM_RESULT_LIMIT, JEV_CLAIMS_NOT_CONFIGURED, JEV_INVALID_RESPONSE다. [상세 계약](../AI/claims-plan.md)을 따른다.

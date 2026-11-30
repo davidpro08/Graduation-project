@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { ChatMessage } from '../conversations/conversation.types';
 import { AnalysisError } from './analysis.types';
-import { validateClaims, type ClaimExtractor, type ClaimJudge, type ClaimReference, type Verdict } from './claims';
+import { validateClaims, type ClaimDecision, type ClaimExtractor, type ClaimJudge, type ClaimReference, type Verdict } from './claims';
 async function post(url:string,body:unknown,signal:AbortSignal,key?:string):Promise<Record<string,unknown>> {
   const timeout=AbortSignal.timeout(90000);
   try {
@@ -34,6 +34,23 @@ export class JevClaimHttp implements ClaimJudge {
   async judge(left:ClaimReference,right:ClaimReference,signal:AbortSignal){
     const url=process.env.JEV_CLAIMS_URL;if(!url)throw new AnalysisError('JEV_CLAIMS_NOT_CONFIGURED');
     const data=await post(url,{version:'claim-pair-v1',left,right},signal,process.env.JEV_OPINIONS_API_KEY);
+    return this.decision(data);
+  }
+  async judgeBatch(pairs:{left:ClaimReference;right:ClaimReference}[],signal:AbortSignal):Promise<ClaimDecision[]>{
+    const url=process.env.JEV_CLAIMS_URL;if(!url)throw new AnalysisError('JEV_CLAIMS_NOT_CONFIGURED');
+    if(!url.endsWith('/claim-pair'))throw new AnalysisError('AI_CONFIG_ERROR');
+    if(pairs.length<1||pairs.length>4)throw new AnalysisError('AI_CONFIG_ERROR');
+    if(pairs.length===1)return [await this.judge(pairs[0].left,pairs[0].right,signal)];
+    if(Buffer.byteLength(JSON.stringify({version:'claim-pairs-v1',pairs}),'utf8')>262144){
+      const middle=Math.ceil(pairs.length/2);
+      return [...await this.judgeBatch(pairs.slice(0,middle),signal),...await this.judgeBatch(pairs.slice(middle),signal)];
+    }
+    const data=await post(`${url}s`,{version:'claim-pairs-v1',pairs},signal,process.env.JEV_OPINIONS_API_KEY);
+    if(data.version!=='claim-pairs-v1'||!Array.isArray(data.results)||data.results.length!==pairs.length)throw new AnalysisError('JEV_INVALID_RESPONSE');
+    return data.results.map(result=>this.decision(result as Record<string,unknown>));
+  }
+  private decision(data:Record<string,unknown>){
+    if(!data||typeof data!=='object')throw new AnalysisError('JEV_INVALID_RESPONSE');
     const probabilities=data.probabilities;
     const labels:Verdict[]=['contradiction','compatible','unknown'];
     if(data.version!=='claim-pair-v1'||!Array.isArray(probabilities)||probabilities.length!==3||

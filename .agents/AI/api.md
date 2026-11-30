@@ -1,5 +1,13 @@
 # AI 연결 계약과 분석 HTTP 초안
 
+## 원문 분석을 기본으로 복원 · 2026-11-30
+
+현재 모순 기본 경로는 `CONTRADICTION_PIPELINE=direct`이며 일반 대화만 있는 메시지를 제외한 원문을 기존 Qwen DetailAi로 분석한다. 명제 추출과 SemIF 쌍 판정은 `claims` 설정에서만 사용한다. 두 경로를 같은 합성 5개로 대조해 Qwen 5/5, 명제/SemIF 3/5의 정답 일치를 확인했으며 일반 정확도 평가로 해석하지 않는다. 명제만의 효과를 분리한 대조도 아니다. 원문 구간 분할의 경계 누락 가능성과 기존 근거/시간 제한 정책은 유지한다. 아래 SemIF 배치 HTTP 계약은 보존한다.
+
+## 모순 CUDA 배치 · 2026-11-30
+
+기존단건에추가해 POST /v1/claim-pairs {version:'claim-pairs-v1',pairs:[{left,right}]}를지원한다. pairs1~4,응답{version:'claim-pairs-v1',results:[기존claim-pair-v1응답]}이며입력순서를보존한다. 각명제/근거/선택확률계약은단건과동일하다. 요청262144바이트제한·패딩총4096토큰배치예산,초과시분할·CUDA OOM시단건처리. health에claimBatchSize=4,batchTokenBudget=4096추가. CPU도같은HTTP계약으로단건반복한다. 실제GPU합성대조에서판정일치·속도약2.4~3배개선을확인했지만모순분류쏠림은미해결이다. 상세claims-plan.md.
+
 ## 모순 명제 파이프라인 · 2026-11-07
 
 모순은 명제 추출/영속화 후 JEV claim-pair-v1으로 판단하며 일정은 기존 Qwen 경로다. 사용자 스키마·DB 캐시·세 분류·오류·배포 조건·검증은 [명제 계약](claims-plan.md)을 따른다. 아래 모든 구간을 Qwen으로 직접 모순 분석한다는 기록은 이전 구현이다.

@@ -13,8 +13,13 @@ export interface ClaimStore {
 }
 export interface ClaimExtractor { extract(message:ChatMessage,signal:AbortSignal):Promise<MessageClaims> }
 export interface ClaimReference { message:ChatMessage; claim:Claim }
+export interface ClaimProgress { stage:'extracting'|'comparing'|'analyzing'; completed:number; total:number }
 export type Verdict='contradiction'|'compatible'|'unknown';
-export interface ClaimJudge { judge(left:ClaimReference,right:ClaimReference,signal:AbortSignal):Promise<{verdict:Verdict; probabilities:number[]; model:string}> }
+export interface ClaimDecision { verdict:Verdict; probabilities:number[]; model:string }
+export interface ClaimJudge {
+  judge(left:ClaimReference,right:ClaimReference,signal:AbortSignal):Promise<ClaimDecision>;
+  judgeBatch?(pairs:{left:ClaimReference;right:ClaimReference}[],signal:AbortSignal):Promise<ClaimDecision[]>;
+}
 const record=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const nonempty=(x:unknown):x is string=>typeof x==='string'&&x.length>0;
 export function validateClaims(value:unknown,message:ChatMessage):MessageClaims {

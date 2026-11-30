@@ -93,6 +93,50 @@ def present_result(row, result, manifest):
                          "probabilityStatus": "conditional on the declared options; not calibrated accuracy"}}
 
 
+def score_claim_batch(engine, rows):
+    """공식 prompt/answer slots를 보존하고 왼쪽 패딩으로 마지막 logits를 배치 판독한다."""
+    if engine.manifest.get("device") != "cuda":
+        return [engine.scorer(engine.model, engine.tokenizer, row, engine.metadata, max_tokens=engine.max_tokens) for row in rows]
+    import torch
+    from semif_phase1.direct import encode_prompt, _forward
+    from semif_phase1.core import softmax
+    encoded = [encode_prompt(engine.tokenizer, row, engine.max_tokens) for row in rows]
+    results = []
+    cursor = 0
+    while cursor < len(rows):
+        end = cursor + 1
+        width = len(encoded[cursor][0])
+        # 패딩 후 총 토큰4096 이하. 단일 긴 입력은 기존 max_tokens 계약을 따른다.
+        while end < len(rows) and max(width, len(encoded[end][0])) * (end - cursor + 1) <= 4096:
+            width = max(width, len(encoded[end][0]))
+            end += 1
+        part = encoded[cursor:end]
+        pad = engine.tokenizer.pad_token_id
+        if pad is None:
+            pad = engine.tokenizer.eos_token_id
+        ids = [[pad] * (width - len(item[0])) + item[0] for item in part]
+        mask = [[0] * (width - len(item[0])) + [1] * len(item[0]) for item in part]
+        device = next(engine.model.parameters()).device
+        inputs = {"input_ids": torch.tensor(ids, dtype=torch.long, device=device),
+                  "attention_mask": torch.tensor(mask, dtype=torch.long, device=device)}
+        inputs["position_ids"] = (inputs["attention_mask"].cumsum(-1) - 1).clamp(min=0)
+        try:
+            with torch.inference_mode():
+                logits = _forward(engine.model, inputs).float()
+            batch_results = []
+            for n, (_, slots, _) in enumerate(part):
+                selected = logits[n, slots].cpu().tolist()
+                batch_results.append({"option_ids": [o["id"] for o in rows[cursor+n]["options"]], "probabilities": softmax(selected)})
+            results.extend(batch_results)
+            del logits
+        except torch.cuda.OutOfMemoryError:
+            # 공유 GPU에서 배치만 실패하면 같은 입력을 단건으로 처리한다.
+            torch.cuda.empty_cache()
+            results.extend(engine.scorer(engine.model, engine.tokenizer, row, engine.metadata, max_tokens=engine.max_tokens) for row in rows[cursor:end])
+        cursor = end
+    return results
+
+
 class JevEngine:
     def __init__(self, manifest, threads, max_tokens):
         device = manifest.get("device", "cpu")
@@ -136,6 +180,31 @@ class JevEngine:
                 self.lock.release()
             self.pending.release()
 
+    def decide_batch(self, payload):
+        if not isinstance(payload, dict) or payload.get("version") != "claim-pairs-v1":
+            raise ValueError("잘못된 배치 요청")
+        pairs = payload.get("pairs")
+        if not isinstance(pairs, list) or not 1 <= len(pairs) <= 4:
+            raise ValueError("배치 크기는1~4")
+        rows = []
+        for pair in pairs:
+            if not isinstance(pair, dict):
+                raise ValueError("잘못된 쌍")
+            rows.append(prepare_claim_pair({**pair, "version": "claim-pair-v1"}))
+        if not self.pending.acquire(blocking=False):
+            raise TimeoutError("JEV 요청 대기열 초과")
+        acquired = False
+        try:
+            acquired = self.lock.acquire(timeout=80)
+            if not acquired:
+                raise TimeoutError("JEV 대기 시간 초과")
+            results = score_claim_batch(self, rows)
+            return {"version": "claim-pairs-v1", "results": [present_result(row, result, self.manifest) for row, result in zip(rows, results)]}
+        finally:
+            if acquired:
+                self.lock.release()
+            self.pending.release()
+
 
 class JevHandler(BaseHTTPRequestHandler):
     def log_message(self, _format, *_args):
@@ -152,10 +221,10 @@ class JevHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/health":
             return self.respond(404, {"code": "NOT_FOUND"})
-        self.respond(200, {"status": "ok", "engine": self.server.engine.manifest.get("engine", "Meanblock/JEV-CPU"), "device": self.server.engine.manifest.get("device", "cpu"), "maxTokens": self.server.engine.max_tokens})
+        self.respond(200, {"status": "ok", "engine": self.server.engine.manifest.get("engine", "Meanblock/JEV-CPU"), "device": self.server.engine.manifest.get("device", "cpu"), "maxTokens": self.server.engine.max_tokens, "claimBatchSize": 4, "batchTokenBudget": 4096})
 
     def do_POST(self):
-        if self.path not in ("/v1/persona-opinion", "/v1/claim-pair"):
+        if self.path not in ("/v1/persona-opinion", "/v1/claim-pair", "/v1/claim-pairs"):
             return self.respond(404, {"code": "NOT_FOUND"})
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -163,6 +232,8 @@ class JevHandler(BaseHTTPRequestHandler):
                 return self.respond(413, {"code": "INVALID_SIZE"})
             self.connection.settimeout(10)
             payload = json.loads(self.rfile.read(length).decode("utf-8"), parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("비유한 JSON")))
+            if self.path == "/v1/claim-pairs":
+                return self.respond(200, self.server.engine.decide_batch(payload))
             is_claim = isinstance(payload, dict) and payload.get("version") == "claim-pair-v1"
             if is_claim != (self.path == "/v1/claim-pair"):
                 raise ValueError("경로와 버전 불일치")
