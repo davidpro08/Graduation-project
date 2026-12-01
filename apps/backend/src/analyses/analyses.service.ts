@@ -1,4 +1,5 @@
 import { ClaimPipeline } from './claim-pipeline';
+import type { ClaimProgress } from './claims';
 import { BadRequestException, ConflictException, Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../auth/auth.types';
@@ -6,12 +7,14 @@ import { ConversationsService } from '../conversations/conversations.service';
 import type { ChatMessage } from '../conversations/conversation.types';
 import { recentAnalysisWindow } from './analysis-window';
 import { AnalysisRunner } from './analysis-runner';
+import { isSocialOnly } from './claim-content';
 import { ANALYSIS_REPO, DETAIL_AI, AnalysisError, type AnalysisRepo, type DetailAi, type AnalysisType, type ScheduleInput } from './analysis.types';
 
 @Injectable()
 export class AnalysesService implements OnModuleDestroy {
   private readonly active = new Map<string, AbortController>();
   private readonly workers = new Map<string, AuthUser>();
+  private readonly progress = new Map<string, ClaimProgress>();
   constructor(@Inject(ANALYSIS_REPO) private readonly repo: AnalysisRepo,
     @Inject(DETAIL_AI) private readonly ai: DetailAi, private readonly chats: ConversationsService, private readonly claims: ClaimPipeline) {}
   onModuleDestroy() { for (const controller of this.active.values()) controller.abort(); }
@@ -22,7 +25,8 @@ export class AnalysesService implements OnModuleDestroy {
     if (['pending','processing'].includes(job.status) && !this.active.has(id)) {
       await this.repo.state(user,id,'failed','JOB_INTERRUPTED'); job = await this.repo.find(user,id);
     }
-    return job;
+    const progress=worker?.id===user.id?this.progress.get(id):undefined;
+    return progress&&job.status==='processing'?{...job,metadata:{...job.metadata,progress}}:job;
   }
   async latest(user: AuthUser, conversationId: string, type: AnalysisType) {
     await this.chats.find(user, conversationId);
@@ -59,7 +63,7 @@ export class AnalysesService implements OnModuleDestroy {
         if(page*batch.pageSize>=batch.total)break;
       }
       const result=type==='contradiction'
-        ? await this.claims.run(user,conversationId,messages,signal,()=>this.repo.find(user,id))
+        ? await this.contradiction(user,id,conversationId,messages,signal)
         : await new AnalysisRunner(this.ai).run(type,messages,signal,()=>this.repo.find(user,id));
       signal.throwIfAborted();
       await this.repo.complete(user,id,result.items,{...result.metadata,
@@ -67,7 +71,18 @@ export class AnalysesService implements OnModuleDestroy {
     } catch(error) {
       const code=signal.aborted?'ANALYSIS_TIMEOUT':error instanceof AnalysisError?error.code:'ANALYSIS_FAILED';
       try{await this.repo.state(user,id,'failed',code);}catch{/* 대화 삭제 또는 DB 장애 시 다음 조회에서 중단 상태를 복구한다. */}
-    }
+    } finally {this.progress.delete(id);}
+  }
+  private async contradiction(user:AuthUser,id:string,conversationId:string,messages:ChatMessage[],signal:AbortSignal){
+    const mode=process.env.CONTRADICTION_PIPELINE??'direct';
+    if(!['direct','claims'].includes(mode))throw new AnalysisError('AI_CONFIG_ERROR');
+    if(mode==='claims')return this.claims.run(user,conversationId,messages,signal,()=>this.repo.find(user,id),progress=>{this.progress.set(id,progress);});
+    const selected=messages.filter(message=>!isSocialOnly(message.text));
+    const result=await new AnalysisRunner(this.ai).run('contradiction',selected,signal,()=>this.repo.find(user,id),
+      (completed,total)=>{this.progress.set(id,{stage:'analyzing',completed,total});});
+    const filteredMessages=messages.length-selected.length;
+    return {...result,metadata:{...result.metadata,pipeline:'direct-qwen-v1',filteredMessages,analyzedMessages:selected.length,
+      warnings:[...result.metadata.warnings,...(filteredMessages?[`인사·웃음·단순 맞장구 등 일반 대화 ${filteredMessages}개를 제외했습니다.`]:[])]}};
   }
   async result(user:AuthUser,id:string){const job=await this.find(user,id);if(job.status!=='completed')throw new ConflictException('분석이 아직 완료되지 않았습니다.');return {items:job.result!.items,metadata:job.metadata};}
   async schedules(user:AuthUser,id:string){await this.chats.find(user,id);return this.repo.schedules(user,id);}

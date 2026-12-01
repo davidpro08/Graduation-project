@@ -1,5 +1,9 @@
 # 백엔드 지침
 
+## 모순 원문 분석 기본값 복원 · 2026-11-30
+
+`AnalysesService`는 모순 분석에서 `CONTRADICTION_PIPELINE`을 선택한다. 기본 `direct`는 일반 대화 전용 메시지를 제외하고 기존 AnalysisRunner/DetailAi를 사용한다. `claims`는 ClaimPipeline 비교 검증용 경로다. 순수 필터는 claim-content.ts에 분리했다. 명제 경로에도 추출 전·캐시 재조회 후 같은 필터를 적용한다. 일정은 변경하지 않는다. 원문 분석 진행은 원래 구간 단위이며 부분 실패/재시도 계약을 유지한다. 백엔드 163개·빌드/lint 통과. 실제 모델 합성 비교는 AI/claims-plan.md를 따른다.
+
 ## 명제 기반 모순 경로 · 2026-11-07
 
 AnalysesService의 contradiction을 ClaimPipeline으로 분리하고 ClaimExtractor/ClaimStore/ClaimJudge 인터페이스와 Qwen/Supabase/JEV 어댑터를 DI로 연결했다. 일정은 기존 AnalysisRunner를 사용한다. [구현·검증·한계](../AI/claims-plan.md)를 따른다.

@@ -11,7 +11,7 @@ import { TimePicker } from './time-picker';
 import { AiProgress } from '@/components/ai-progress';
 import '@/styles/analysis.css';
 interface Item {summary?:string;title?:string;dateTimeText?:string;evidenceMessageIds:string[]}
-interface Job {id:string;status:'pending'|'processing'|'completed'|'failed';errorCode:string|null;result:{items:Item[]}|null;metadata:{warnings?:string[];coverage?:'complete'|'partial';failedChunks?:number;failures?:{fromDate:string;fromTime:string;toDate:string;toTime:string;errorCode:string}[];inputRange?:{from:string;to:string;anchor:'conversation_end';messageCount:number}}}
+interface Job {id:string;status:'pending'|'processing'|'completed'|'failed';errorCode:string|null;result:{items:Item[]}|null;metadata:{progress?:{stage:'extracting'|'comparing'|'analyzing';completed:number;total:number};filteredMessages?:number;filteredClaims?:number;warnings?:string[];coverage?:'complete'|'partial'|'filtered';possiblePairs?:number;comparedPairs?:number;skippedPairs?:number;truncatedItems?:number;failedChunks?:number;failures?:{fromDate:string;fromTime:string;toDate:string;toTime:string;errorCode:string}[];inputRange?:{from:string;to:string;anchor:'conversation_end';messageCount:number}}}
 interface Schedule {id:string;title:string;dateTimeText:string;evidenceMessageIds:string[];status:'proposed'|'confirmed';startsAt:string|null;endsAt:string|null;suggestion?:{date:string|null;time:string|null;endTime:string|null;referenceDate:string;referenceTime:string;warnings:string[];uncertain?:boolean}}
 function failureMessage(code:string|null){
   switch(code){
@@ -78,14 +78,17 @@ export function AnalysisPage({id,type,endDate}:{id:string;type:'contradiction'|'
     <Button disabled={loading||sending||!!running} onClick={async()=>{setSending(true);setError('');try{const next=await authenticatedRequest<Job>(`/conversations/${id}/analyses`,{method:'POST',json:{type}});setJob(next);setRevision(value=>value+1);}catch(error){setError(error instanceof Error?error.message:'분석을 시작하지 못했습니다.');}finally{setSending(false);}}}>{running?'분석 중…':sending?'시작 중…':job?'다시 분석':'분석 시작'}</Button>
     {loading&&<p role="status">저장된 분석을 불러오는 중…</p>}
     {(sending||running||job?.status==='completed')&&<AiProgress key={job?.id??'starting'} active={!!(sending||running)} done={job?.status==='completed'&&!sending}
-      title={job?.status==='completed'&&!sending?(job.metadata.coverage==='partial'?'일부 구간 분석 완료':'분석 완료'):type==='contradiction'?'모순 후보 분석 중':'일정 후보 분석 중'}
-      description={job?.status==='completed'&&!sending?'아래 결과와 근거를 확인해 주세요.':sending?'AI 분석 요청을 접수하고 있습니다.':'최근 한 달의 대화를 구간별로 읽고 후보·근거를 확인합니다. 오류가 있는 구간은 재시도하므로 대화량에 따라 시간이 걸릴 수 있습니다.'}/>}
+      completed={!sending?job?.metadata.progress?.completed:undefined} total={!sending?job?.metadata.progress?.total:undefined}
+      unit={job?.metadata.progress?.stage==='analyzing'?'구간':job?.metadata.progress?.stage==='comparing'?'쌍':'개'}
+      title={job?.status==='completed'&&!sending?(job.metadata.coverage==='partial'?'일부 구간 분석 완료':'분석 완료'):type==='contradiction'?(job?.metadata.progress?.stage==='analyzing'?'대화 모순 분석 중':job?.metadata.progress?.stage==='extracting'?'1/2단계 · 메시지별 명제 준비 중':job?.metadata.progress?.stage==='comparing'?'2/2단계 · 모순 후보 비교 중':'모순 후보 분석 준비 중'):'일정 후보 분석 중'}
+      description={job?.status==='completed'&&!sending?'아래 결과와 근거를 확인해 주세요.':sending?'AI 분석 요청을 접수하고 있습니다.':type==='contradiction'?(job?.metadata.progress?.stage==='analyzing'?'인사·웃음 등 일반 대화를 제외하고, 발언 순서와 문맥을 보존한 원문에서 모순 가능성을 찾습니다.':job?.metadata.progress?.stage==='extracting'?'최근 한 달의 메시지에서 명제를 추출하거나 저장된 명제를 불러옵니다.':'관련 후보로 선택된 명제 쌍을 비교합니다. 현재 단계의 실제 처리 수를 표시합니다.'):'최근 한 달의 대화를 구간별로 읽고 후보·근거를 확인합니다. 오류가 있는 구간은 재시도하므로 대화량에 따라 시간이 걸릴 수 있습니다.'}/>}
     {error&&<><Notice tone="error">{error}</Notice><Button variant="outline" onClick={()=>setRevision(value=>value+1)}>다시 조회</Button></>}
     {job?.status==='failed'&&<Notice tone="error">{failureMessage(job.errorCode)}</Notice>}
     {job?.metadata.inputRange&&<p className="small muted">분석한 대화 기간: {job.metadata.inputRange.from} ~ {job.metadata.inputRange.to} · 텍스트 {job.metadata.inputRange.messageCount.toLocaleString()}개</p>}
     {job?.status==='completed'&&!job.metadata.inputRange&&<Notice>이전 기준으로 분석한 결과입니다. 다시 분석하면 최근 한 달만 분석합니다.</Notice>}
-    {job?.metadata.warnings?.map(warning=><Notice key={warning}>{warning}</Notice>)}
-    {job?.metadata.coverage==='partial'&&<Notice tone="error"><strong>일부 구간의 결과입니다.</strong> 분석하지 못한 구간에는 후보가 더 있을 수 있습니다. 다시 분석하면 전체 기간을 재검사합니다.</Notice>}
+    {job?.metadata.warnings?.filter(warning=>type!=='contradiction'||!(warning==='대화를 나눠 분석했습니다. 서로 다른 구간에 있는 발언의 연결은 누락될 수 있습니다.'||/^인사·웃음·단순 맞장구 등 일반 대화 \d+개를 제외했습니다\.$/.test(warning))).map(warning=><Notice key={warning}>{warning}</Notice>)}
+    {job?.metadata.coverage==='filtered'&&<Notice><strong>관련 후보를 추려 비교한 결과입니다.</strong> 전체 {job.metadata.possiblePairs?.toLocaleString()}쌍 중 {job.metadata.comparedPairs?.toLocaleString()}쌍을 비교했습니다. 제외한 쌍의 모순은 놓칠 수 있습니다.</Notice>}
+    {job?.metadata.coverage==='partial'&&<Notice tone="error"><strong>일부 결과입니다.</strong> 분석하지 못했거나 표시 한도로 생략된 후보가 있을 수 있습니다. 아래 경고를 확인해 주세요.</Notice>}
     {!!job?.metadata.failures?.length&&<details className="analysis-failures"><summary>분석하지 못한 구간 {job.metadata.failedChunks}개 확인</summary>{job.metadata.failures.map((failure,index)=><p className="small" key={index}>{failure.fromDate} {failure.fromTime} ~ {failure.toDate} {failure.toTime} · {failureMessage(failure.errorCode)}</p>)}</details>}
     {type==='contradiction'&&!!job?.result?.items.length&&<p className="analysis-count">모순 후보 <strong>{job.result.items.length}</strong>건 · 원문 근거를 눌러 직접 확인해 보세요</p>}
     {type==='contradiction'&&job?.result?.items.map((item,index)=><section key={index} className="contradiction-candidate"><div className="candidate-heading"><span className="candidate-number">{String(index+1).padStart(2,'0')}</span><h3>{item.title||item.summary?.split(/[.!?。\n]/)[0].slice(0,50)||'모순 가능성'}</h3></div><p className="candidate-body">{item.summary}</p><Evidence id={id} ids={item.evidenceMessageIds}/></section>)}

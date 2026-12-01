@@ -11,7 +11,7 @@ interface ChunkFailure { fromDate: string; fromTime: string; toDate: string; toT
 /** 한 작업의 모델 재시도·재분할과 부분 결과를 관리한다. 저장·권한은 서비스가 담당한다. */
 export class AnalysisRunner {
   constructor(private readonly ai: DetailAi, private readonly retryDelayMs = 300) {}
-  async run(type: AnalysisType, messages: ChatMessage[], signal: AbortSignal, beforeChunk: () => Promise<unknown>) {
+  async run(type: AnalysisType, messages: ChatMessage[], signal: AbortSignal, beforeChunk: () => Promise<unknown>, report?:(completed:number,total:number)=>void) {
     const items: AnalysisItem[] = [], failures: ChunkFailure[] = [];
     let chunks = 0, successfulChunks = 0, retries = 0, splits = 0, networkFailures = 0;
     let model: string|null = null, circuit: string|null = null;
@@ -58,7 +58,8 @@ export class AnalysisRunner {
         if (transient.has(errorCode) && ++networkFailures >= 3) circuit = errorCode;
       }
     };
-    for (const batch of analysisChunks(messages, type)) await visit(batch);
+    const batches=analysisChunks(messages,type);report?.(0,batches.length);
+    for(let i=0;i<batches.length;i++){await visit(batches[i]);report?.(i+1,batches.length);}
     if (failures.length && !successfulChunks) throw new AnalysisError(failures[0].errorCode);
     const candidates=type==='schedule'?mergeScheduleCandidates(items):items;
     const unique = [...new Map(candidates.map(item => [JSON.stringify({ ...item, evidenceMessageIds: [...item.evidenceMessageIds].sort() }), item])).values()];

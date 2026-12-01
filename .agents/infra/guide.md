@@ -1,5 +1,9 @@
 # 인프라 지침
 
+## 모순 배치 배포 · 2026-11-30
+
+현재접속/키/로그는루트HANDOFF.md를따른다.203.252.159.19:49425에서기존SemIF브리지를백업후교체하고gratta-jev pane만재기동했다. Qwen/터널/DB는변경없다. CUDA health claimBatchSize4,batchTokenBudget4096·Python8개·실제합성배치확인. 로컬.tmp/main-latest의검증된빌드로백엔드PID9272를숨김기동했다. 백엔드/웹프록시/브리지health200. PID는재확인후사용하며로그는기존backend-runtime경로다.
+
 ## 학교 인스턴스 203.252.159.20 연결 · 2026-11-07
 
 현재 SSH는 root@203.252.159.20:57076이며 로컬 Downloads/dont.pem을 사용한다. .tmp/school-ai-ssh.config를 갱신했으며 기본 OpenSSH known_hosts에 새 호스트 키를 accept-new로 등록했다. 이전 사용자 지정 known_hosts 설명은 과거 구성이다. 원격 /opt/gratta-ai에 실행파일4개를 전송하고 /mnt/jev_ae63e/gratta-ai 캐시를 재사용했다. Qwen vLLM0.32.0/torch2.13.0+cu132, JEV torch2.10.0+cpu/transformers5.17.0. gratta-qwen/gratta-jev tmux, 원격127.0.0.1:8000/8001, 로컬18080/18081 health200. 실행 로그는 /opt/gratta-ai/qwen.log 및 jev.log, 터널 기록은 .tmp/school-ai-tunnel-{18080,18081}.json이다. GPU 로딩 중 allocator OOM 경고가 있었으나 초기화·실제 추론 성공을 확인했다. 기존8080 서비스 유지. 재부팅 자동 복구는 구성하지 않았다. 로컬.env에 JEV_CLAIMS_URL 추가. 백엔드 자동 재시작 명령은 blocked by policy로 거절돼 미실행이며 현재 웹/백엔드는200을 유지한다.

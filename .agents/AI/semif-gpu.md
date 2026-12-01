@@ -1,5 +1,9 @@
 # SemIF GPU 실행
 
+## 최대4쌍 CUDA 배치 배포 · 2026-11-30
+
+현재서버203.252.159.19:49425 /opt/gratta-ai/jev_server.py에배치를배포하고gratta-jev만재기동했다. Qwen은유지. 변경전브리지는/opt/gratta-ai/jev_server.pre-batch.py에보존했다. 공식고정버전encode_prompt/_forward를사용하고왼쪽패딩/위치ID로마지막로짓을판독한다. 최대4행·패딩총4096토큰,배치OOM시단건처리. 합성8쌍HTTP최초중앙값563→186ms,후속514→218ms·판정일치·최대확률차0.000125미만. VRAM약23.7GB점유는유지되며GPU사용률자체가상승했다고측정한것은아니다. Python8개통과. 새health는claimBatchSize4를표시한다. 상세분류쏠림과기타한계는claims-plan.md에기록했다.
+
 ## 현재 서버 확인 · 2026-11-10
 
 새 서버에서 SemIF CUDA 프로세스와 health 응답을 확인했다. 동일 SemIF 코드의 합성 입력 CPU/GPU 속도 비교 결과는 `semif-jev-cpu-comparison.md`에 기록했다. JEV-CPU 실행 환경은 이 서버에서 확인되지 않아 두 엔진의 동일 입력 비교 및 추론 중 CPU 사용량 비교는 미완료다. 아래 접속 실패 기록은 이전 서버에 대한 과거 상태다.
