@@ -125,6 +125,7 @@ ssh -i "$env:USERPROFILE\.ssh\jev-test.pem" -p 57398 -N -o ExitOnForwardFailure=
 | 날짜 | 변경 | 검증 | 후속 작업 |
 | --- | --- | --- | --- |
 | 2026-09-30 | pnpm workspace·Turborepo·Docker 로컬 개발 구성 | Compose 설정·두 이미지 빌드·컨테이너 healthy 확인 | M4 운영 이미지·클라우드 배포 구성 |
+| 2026-12-02 | 운영 `Dockerfile`(backend·frontend 타깃), `compose.prod.yaml`(backend·frontend·ai-tunnel·nginx), `deploy/`(nginx 설정·SSH 터널·[EC2 절차](../../deploy/README.md)) 추가. 서버는 EC2 Ubuntu 1대+Elastic IP+도메인, 인증서는 호스트 certbot, 학교 AI는 ai-tunnel 컨테이너의 SSH 터널 | 로컬 Docker로 이미지 3개 빌드, backend·frontend 헬스체크, nginx 문법·`/api` 프록시·`/api/docs` 404 확인. 4개 동시 기동·실제 SSH 터널·certbot·실제 로그인/분석은 미검증 | EC2 생성·배포 실행, Supabase Redirect URL 등록, ECR·Actions 자동화는 보류 |
 
 리전·인스턴스 유형·리소스 식별자·연결 방식·이미지 SHA·변경 이유를 실제 설정 후 추가한다. 비밀 값은 제외한다. 인스턴스 변경·시스템 추가 시 상태 확인과 복구 절차도 갱신한다.
 

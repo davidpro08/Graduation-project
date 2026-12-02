@@ -37,3 +37,6 @@ Desktop.ini
 
 # Next.js 출력
 .next/
+
+# 운영 배포용 키 보관 폴더
+secrets/

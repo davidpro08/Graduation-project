@@ -18,3 +18,8 @@ temp
 **/*.log
 
 **/.next
+
+secrets
+deploy
+compose*.yaml
+Dockerfile*

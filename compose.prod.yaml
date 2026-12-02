@@ -1,0 +1,83 @@
+# 운영(EC2 한 대) 구성. 사용법은 deploy/README.md 참조.
+services:
+  backend:
+    build:
+      context: .
+      target: backend
+    image: gratta-backend:${IMAGE_TAG:-local}
+    init: true
+    restart: unless-stopped
+    expose: ["3000"]
+    environment:
+      PORT: "3000"
+      NODE_ENV: production
+      SUPABASE_URL: "${SUPABASE_URL:?SUPABASE_URL을 .env에 설정하세요}"
+      SUPABASE_PUBLISHABLE_KEY: "${SUPABASE_PUBLISHABLE_KEY:?SUPABASE_PUBLISHABLE_KEY를 .env에 설정하세요}"
+      ANALYSIS_TIMEOUT_MS: "${ANALYSIS_TIMEOUT_MS:-7200000}"
+      TAVILY_API_KEY: "${TAVILY_API_KEY:-}"
+      # 학교 AI는 ai-tunnel 컨테이너의 SSH 터널을 통해 연결한다.
+      SCHOOL_AI_BASE_URL: "${SCHOOL_AI_BASE_URL:-http://ai-tunnel:18080/v1}"
+      SCHOOL_AI_MODEL: "${SCHOOL_AI_MODEL:-Qwen/Qwen3-32B-AWQ}"
+      SCHOOL_AI_API_KEY: "${SCHOOL_AI_API_KEY:-}"
+      JEV_CLAIMS_URL: "${JEV_CLAIMS_URL-http://ai-tunnel:18081/v1/claim-pair}"
+      JEV_OPINIONS_URL: "${JEV_OPINIONS_URL-http://ai-tunnel:18081/v1/persona-opinion}"
+      JEV_OPINIONS_API_KEY: "${JEV_OPINIONS_API_KEY:-}"
+      CLAIM_MAX_PAIRS: "${CLAIM_MAX_PAIRS:-2000}"
+      CONTRADICTION_PIPELINE: "${CONTRADICTION_PIPELINE:-direct}"
+      CLAIM_PAIR_MODE: "${CLAIM_PAIR_MODE:-retrieval}"
+      CLAIM_TOP_K: "${CLAIM_TOP_K:-12}"
+      CLAIM_BATCH_SIZE: "${CLAIM_BATCH_SIZE:-4}"
+      PERSONA_DETAIL_COUNT: "${PERSONA_DETAIL_COUNT-50}"
+      PERSONA_JEV_COUNT: "${PERSONA_JEV_COUNT-50}"
+    depends_on:
+      ai-tunnel:
+        condition: service_started
+
+  frontend:
+    build:
+      context: .
+      target: frontend
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: "${SUPABASE_URL:?SUPABASE_URL을 .env에 설정하세요}"
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "${SUPABASE_PUBLISHABLE_KEY:?SUPABASE_PUBLISHABLE_KEY를 .env에 설정하세요}"
+        API_PROXY_TARGET: http://backend:3000
+    image: gratta-frontend:${IMAGE_TAG:-local}
+    init: true
+    restart: unless-stopped
+    expose: ["5173"]
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  ai-tunnel:
+    build: ./deploy/ai-tunnel
+    image: gratta-ai-tunnel:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    expose: ["18080", "18081"]
+    environment:
+      SCHOOL_SSH_HOST: "${SCHOOL_SSH_HOST:?SCHOOL_SSH_HOST를 .env에 설정하세요}"
+      SCHOOL_SSH_PORT: "${SCHOOL_SSH_PORT:?SCHOOL_SSH_PORT를 .env에 설정하세요}"
+      SCHOOL_SSH_USER: "${SCHOOL_SSH_USER:-root}"
+    volumes:
+      - ${SCHOOL_SSH_KEY_FILE:-./secrets/school-ai.pem}:/run/secrets/school-ai.pem:ro
+      - ai-tunnel-known-hosts:/known_hosts
+
+  nginx:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: "${DOMAIN:?DOMAIN을 .env에 설정하세요}"
+      NGINX_ENVSUBST_FILTER: DOMAIN
+    volumes:
+      - ./deploy/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /var/www/certbot:/var/www/certbot:ro
+    depends_on:
+      - frontend
+      - backend
+
+volumes:
+  ai-tunnel-known-hosts:
